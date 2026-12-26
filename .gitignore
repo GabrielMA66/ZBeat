@@ -1,0 +1,11 @@
+/bin/
+/obj/
+/release/
+/native/build/
+/WuwaCapture.dll
+/.vs/
+*.user
+*.log
+field-*.jpg
+result.jpg
+last.txt
