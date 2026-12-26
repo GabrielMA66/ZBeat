@@ -95,6 +95,34 @@ static class Checks {
             }
             Ensure(n!=null && Math.Abs(n.At-1085)<1 && n.Hold==(j!=2),"full vision to prediction mask="+mask);
         }
+        foreach(int duration in new[]{210,360,470}) {
+            foreach(int mask in new[]{63,55,51}) {
+                chart.Clear();
+                var hits=new List<Note>();
+                void Observe(int beam,int rims,double time) {
+                    var fit=chart.Feed(quiet with {Mask=mask,Beam=beam,Blue=rims,Peak=beam==0?4:82},time);
+                    if(fit!=null)hits.Add(fit);
+                }
+                int previous=0;
+                for(int d=1;d<=6;d++){
+                    int rim=1<<(d-1);
+                    if((mask&rim)==0)continue;
+                    double time=d*duration;
+                    Observe(d==1?1:d%2==0?0:d-1,previous|rim,time);
+                    Observe(0,rim,time+duration*.45);
+                    Observe(d,rim,time+duration*.83);
+                    previous=rim;
+                }
+                Ensure(hits.Count>=2 && hits.Select(n=>n.Id).Distinct().Count()==1 &&
+                    hits.All(n=>n.Hold && Math.Abs(n.At-7*duration)<1),
+                    $"overlapping rims and double flashes form one hold, step={duration} mask={mask}");
+            }
+        }
+        chart.Clear();
+        var glareFrames=new[]{1,0,1,0,2,3,4,0};
+        Ensure(!glareFrames.Select((beam,i)=>chart.Feed(
+               quiet with {Beam=beam,Blue=63,Peak=53},i*180)).Any(n=>n!=null),
+               "simultaneous blue flash cannot start a hold");
         chart.Clear(); Feed(1,100);Feed(2,200);Feed(4,400);var skipped=Feed(5,500);
         Ensure(skipped?.At==700,"one dropped landing");
         foreach(int mask in new[]{55,63}) {
@@ -182,6 +210,24 @@ static class Checks {
             }
             Ensure(misses==0,$"overlapping tail, step {duration} ms, {misses} failures in 91 delays");
         }
+        // A late first flash magnifies the extrapolation error across
+        // disabled records. Use several layouts, not a song-specific delay.
+        foreach (int mask in new[]{59,51,55}) {
+            int misses=0;
+            for(int delay=0;delay<=43;delay++) {
+                chart.Clear();
+                Note? latest=null;
+                for(int d=1;d<=6;d++){
+                    if((mask&(1<<(d-1)))==0)continue;
+                    var fit=Feed(d,100*d+(d==1?delay:0),false,mask);
+                    if(fit!=null)latest=fit;
+                }
+                if(latest==null||latest.Hold||Math.Abs(latest.At-700)>22)misses++;
+            }
+            Ensure(misses==0,$"late start across inactive records, mask {mask}, {misses} failures");
+        }
+        chart.Clear();Feed(1,110,false,51);Feed(2,200,false,51);
+        Ensure(Feed(5,620,false,51)==null,"inconsistent three-point slope still rejected");
         foreach (int duration in new[]{110,125,147}){
             var jitter=new Random(duration);
             int misses=0;

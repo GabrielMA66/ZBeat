@@ -123,7 +123,7 @@ internal sealed class Tracks {
         public int Id=id, Mask=mask;
         public List<(int Index,double Time)> Points=new(6);
         public readonly List<double> Middles=new(8);
-        public bool Long;
+        public bool Long,NeedsFourth;
         public double Step,Anchor;
         public double Predict(int index)=>Anchor+(index-Points[0].Index)*Step;
         public int Last=>Points[^1].Index;
@@ -161,7 +161,7 @@ internal sealed class Tracks {
                 best=cost;Step=step;Anchor=anchor;
                 result=new(Id,anchor+(7-i0)*step,Long,n,step);
             }
-            return result;
+            return NeedsFourth&&Points.Count<4 ? null : result;
         }
     }
     readonly List<Sweep> active=[];
@@ -246,6 +246,16 @@ internal sealed class Tracks {
         int d=s.Beam;
         int rising=s.Blue&~lastBlue&s.Mask;
         lastBlue=s.Blue;
+        // On a slow hold the previous record can stay bright for most of
+        // the next landing. The leading edge of its neighbour's blue rim
+        // survives even when the two light columns merge. Use one edge per
+        // lit interval. A second pulse on the same rim isn't a new sweep.
+        if(System.Numerics.BitOperations.PopCount((uint)s.Mask)>3) {
+            if(System.Numerics.BitOperations.IsPow2((uint)rising))
+                d=System.Numerics.BitOperations.TrailingZeroCount((uint)rising)+1;
+            else if(d>0 && (s.Blue&(1<<(d-1)))!=0 && d!=prev)
+                return null;
+        }
         // A moving spotlight behind the records briefly crosses the beam
         // threshold. On dense layouts it can claim a later disc before the
         // real one arrives. Wait for a stronger frame or the blue hold rim.
@@ -276,6 +286,7 @@ internal sealed class Tracks {
         if(System.Numerics.BitOperations.PopCount((uint)s.Mask)==3)return Sparse(s,d,t,ring);
         Sweep? chosen=null;
         double best=1e6;
+        bool confirmNext=false;
         foreach(var a in active){
             if(d<=a.Last||(a.Mask&(1<<(d-1)))==0)continue;
             double step=(t-a.LastTime)/(d-a.Last);
@@ -284,6 +295,7 @@ internal sealed class Tracks {
             for(int j=a.Last+1;j<d;j++) if((a.Mask&(1<<(j-1)))!=0)skips++;
             if(skips>1)continue;
             double cost;
+            bool provisional=false;
             if(a.Points.Count>=2) {
                 cost=Math.Abs(a.Predict(d)-t);
                 double tolerance=Math.Clamp(a.Step*.32,41,108);
@@ -294,12 +306,21 @@ internal sealed class Tracks {
                 // The final residual and minimum-point checks stay unchanged.
                 if(a.Mask==63 && skips==0 && s.Peak>=35)
                     tolerance=Math.Max(tolerance,a.Points.Count<=3 ? 112 : 68);
+                // A timing error on a two-point fit is multiplied by the
+                // distance to the next active record. Across an unlit gap,
+                // retain a marginal third observation for Fit, but never
+                // issue a press from it until a fourth landing confirms it.
+                if(a.Points.Count==2 && a.Mask==s.Mask && skips==0 &&
+                   d-a.Last>1 && d<6 && s.Peak>=35 && cost>tolerance) {
+                    provisional=true;
+                    tolerance=Math.Max(tolerance,Math.Min(165,52*(d-a.Last)));
+                }
                 if(cost>tolerance)continue;
                 cost+=skips*15;
             }else{
                 cost=120+skips*85+step*.05;
             }
-            if(cost<best){chosen=a;best=cost;}
+            if(cost<best){chosen=a;best=cost;confirmNext=provisional;}
         }
         if(chosen==null) {
             // Recover from one missed leading flash. Later orphan hits never trigger by themselves.
@@ -308,6 +329,7 @@ internal sealed class Tracks {
             chosen=new(++serial,s.Mask);active.Add(chosen);
             if(active.Count>10)active.RemoveAt(0);
         }
+        chosen.NeedsFourth|=confirmNext;
         chosen.Points.Add((d,t));chosen.Long|=ring;recent=chosen;
         return chosen.Fit();
     }
